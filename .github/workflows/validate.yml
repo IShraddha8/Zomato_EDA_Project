@@ -1,0 +1,58 @@
+name: Validate Notebook
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Check required files and dataset
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import pandas as pd
+          for f in ["zomato_data.csv", "zomato_EDA_project.ipynb", "Zomato_EDA_Project_Report.pdf", "README.md"]:
+              assert Path(f).is_file(), f"Missing required file: {f}"
+          df = pd.read_csv("zomato_data.csv")
+          assert df.shape == (148, 7), f"Unexpected dataset shape: {df.shape}"
+          print("Dataset OK:", df.shape)
+          PY
+
+      - name: Validate notebook structure
+        run: python -c "import nbformat; nbformat.validate(nbformat.read('zomato_EDA_project.ipynb', as_version=4)); print('Notebook structure OK')"
+
+      - name: Execute notebook from start to finish
+        run: |
+          rm -rf charts
+          jupyter nbconvert --to notebook --execute zomato_EDA_project.ipynb \
+            --output-dir "$RUNNER_TEMP" --output executed.ipynb \
+            --ExecutePreprocessor.timeout=300
+
+      - name: Verify charts and README image paths
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          charts = sorted(Path("charts").glob("*.png"))
+          assert len(charts) == 11, f"Expected 11 charts, found {len(charts)}"
+          missing = [p for p in re.findall(r'src="([^"]+\.png)"', Path("README.md").read_text()) if not Path(p).is_file()]
+          assert not missing, f"README references missing images: {missing}"
+          print(f"{len(charts)} charts generated; README image paths OK")
+          PY
